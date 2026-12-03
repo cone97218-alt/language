@@ -107,6 +107,13 @@ const CSS_TEXT = `
   box-shadow: 0 0 0 1px var(--tl-accent);
 }
 
+/* 零 DOM 侵入坐标取词的原生高亮（CSS Custom Highlight API） */
+::highlight(tl-active-word) {
+  background-color: var(--tl-accent-soft, rgba(59, 130, 246, 0.22));
+  text-decoration: underline;
+  text-decoration-color: var(--tl-accent, #3b82f6);
+}
+
 /* ========== 段落内嵌双语译文块 ========== */
 .tl-trans-block {
   margin: 5px 0 10px 0;

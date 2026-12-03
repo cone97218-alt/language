@@ -18,12 +18,14 @@ const lemmaMap = new Map(); // inflected -> base
 let status = 'idle'; // 'idle' | 'loading' | 'downloading' | 'ready' | 'error'
 let wordCount = 0;
 let lastError = '';
+let lastErrorAt = 0;
 let initPromise = null;
 const statusListeners = new Set();
 
 function setStatus(nextStatus, errMsg = '') {
   status = nextStatus;
   lastError = errMsg;
+  if (nextStatus === 'error') lastErrorAt = Date.now();
   const snapshot = getOfflineDictStatus();
   statusListeners.forEach((fn) => {
     try {
@@ -392,37 +394,48 @@ function findInOfflineMap(rawWord) {
   return null;
 }
 
+function lookupOfflineSync(word) {
+  if (entryMap.size === 0) {
+    // 尚未就绪或上次网络波动失败超过 15 秒后，后台自动静默重试，绝不阻塞当前查词
+    if (status === 'idle' || (status === 'error' && Date.now() - lastErrorAt > 15000)) {
+      initOfflineEnDict().catch(() => {});
+    }
+    return null;
+  }
+
+  const hit = findInOfflineMap(word);
+  if (!hit) return null;
+
+  const tabIdx = hit.raw.indexOf('\t');
+  const phoneticRaw = tabIdx >= 0 ? hit.raw.slice(0, tabIdx).trim() : '';
+  const transRaw = tabIdx >= 0 ? hit.raw.slice(tabIdx + 1) : hit.raw;
+
+  const { briefCn, meanings } = parseTranslationToMeanings(transRaw);
+  if (meanings.length === 0) return null;
+
+  return {
+    word,
+    phonetic: phoneticRaw ? `/${phoneticRaw}/` : '',
+    reading: '',
+    audioUrl: '',
+    briefCn,
+    tags: hit.isLemma ? [`原形 ${hit.matchedWord}`] : [],
+    meanings,
+    sourceId: 'offline-en',
+    sourceName: '本地词典',
+  };
+}
+
 export const offlineEnDict = registerDictionary({
   id: 'offline-en',
   name: '本地词典',
   description: '离线 3 万核心英语词库，0ms 瞬开，无需联网',
   languages: ['en'],
   isLocal: true,
+  lookupSync(word) {
+    return lookupOfflineSync(word);
+  },
   async lookup(word) {
-    if (entryMap.size === 0) {
-      // 尚未就绪时不阻塞，立即交由在线词典兜底，同时确保后台正在加载
-      if (status === 'idle') initOfflineEnDict();
-      return null;
-    }
-
-    const hit = findInOfflineMap(word);
-    if (!hit) return null;
-
-    const tabIdx = hit.raw.indexOf('\t');
-    const phoneticRaw = tabIdx >= 0 ? hit.raw.slice(0, tabIdx).trim() : '';
-    const transRaw = tabIdx >= 0 ? hit.raw.slice(tabIdx + 1) : hit.raw;
-
-    const { briefCn, meanings } = parseTranslationToMeanings(transRaw);
-    if (meanings.length === 0) return null;
-
-    return {
-      word,
-      phonetic: phoneticRaw ? `/${phoneticRaw}/` : '',
-      reading: '',
-      audioUrl: '',
-      briefCn,
-      tags: hit.isLemma ? [`原形 ${hit.matchedWord}`] : [],
-      meanings,
-    };
+    return lookupOfflineSync(word);
   },
 });

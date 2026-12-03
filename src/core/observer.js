@@ -1,6 +1,6 @@
 import { getHostDocument, getEventApi } from './host.js';
 import { getConfig } from '../config.js';
-import { tokenizeMessageText, untokenizeElement } from './tokenizer.js';
+import { untokenizeElement } from './tokenizer.js';
 import { attachMessageButtons, autoTranslateMessage } from '../ui/messageControls.js';
 
 let chatObserver = null;
@@ -13,11 +13,12 @@ function getAllMessages() {
   return [...doc.querySelectorAll('#chat .mes')];
 }
 
-export function processMessageElement(mesEl, options = {}) {
+export function processMessageElement(mesEl) {
   if (!mesEl) return;
   const mesText = mesEl.querySelector('.mes_text');
   if (!mesText) return;
-  tokenizeMessageText(mesText, options);
+  // 零 DOM 侵入取词模式下不再包裹 span.tl-word，若存在旧版遗留 span 则平滑清理
+  untokenizeElement(mesText);
   attachMessageButtons(mesEl);
 }
 

@@ -189,15 +189,54 @@ async function queryProvider(provider, rawWord, ctx) {
 }
 
 /**
+ * 同步极速查词通道（用于点词瞬间零闪烁直出：命中缓存或本地离线词库时 0ms 返回）
+ */
+export function lookupWordSync(word, options = {}) {
+  const rawWord = String(word || '').trim();
+  if (!rawWord) return null;
+
+  ensureCacheLoaded();
+  const cfg = getConfig();
+  const langCode = options.lang || cfg.targetLang || 'en';
+  const preferredSource = options.sourceId || null;
+  const cacheKey = `${preferredSource || 'auto'}|${langCode}|${rawWord.toLowerCase()}`;
+
+  if (!options.bypassCache && dictCache.has(cacheKey)) {
+    return dictCache.get(cacheKey);
+  }
+
+  const chain = preferredSource ? [preferredSource] : getDictionaryChainForLang(langCode);
+  for (const id of chain) {
+    const provider = dictMap.get(id);
+    if (provider?.isLocal && typeof provider.lookupSync === 'function') {
+      try {
+        const entry = provider.lookupSync(rawWord, { lang: langCode, config: cfg });
+        if (entry && entry.meanings && entry.meanings.length > 0) {
+          entry.sourceId = provider.id;
+          entry.sourceName = provider.name;
+          return entry;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (preferredSource) break;
+  }
+
+  return null;
+}
+
+/**
  * 手指按下时提前预取（与随后的 click 共享同一个 inFlight Promise，绝不重复发请求）
  */
 export function prefetchWord(word, langCode = null) {
   const rawWord = String(word || '').trim();
   if (!rawWord) return;
   const lang = langCode || getConfig().targetLang || 'en';
+  // 本地词典或缓存已可同步命中时，完全不触发异步预取
+  if (lookupWordSync(rawWord, { lang })) return;
   const cacheKey = `auto|${lang}|${rawWord.toLowerCase()}`;
-  ensureCacheLoaded();
-  if (dictCache.has(cacheKey) || inFlightMap.has(cacheKey)) return;
+  if (inFlightMap.has(cacheKey)) return;
 
   lookupWord(rawWord, { lang }).catch(() => {});
 }

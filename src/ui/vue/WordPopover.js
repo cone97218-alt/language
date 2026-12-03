@@ -2,10 +2,16 @@ import { defineComponent, computed } from 'vue';
 import { appState, syncVocabToState } from './appState.js';
 import { getHostDocument, getHostWindow, notify } from '../../core/host.js';
 import { getConfig } from '../../config.js';
-import { lookupWord, prefetchWord, getDictionaryChainForLang, getDictionary } from '../../dictionaries/registry.js';
+import {
+  lookupWord,
+  lookupWordSync,
+  prefetchWord,
+  getDictionaryChainForLang,
+  getDictionary,
+} from '../../dictionaries/registry.js';
 import { translateText } from '../../translators/registry.js';
 import { speakWord, speakSentence } from '../../core/tts.js';
-import { extractSentenceAroundWord } from '../../core/tokenizer.js';
+import { extractWordAtPoint } from '../../core/tokenizer.js';
 import { isCleanTap } from '../../core/gestureGuard.js';
 import {
   findVocabItem,
@@ -14,19 +20,31 @@ import {
   setActiveBook,
 } from '../../core/vocabStore.js';
 
-let activeWordEl = null;
+let activeWordTarget = null;
 let clickHandler = null;
 let pointerDownPrefetchHandler = null;
 let keydownHandler = null;
 let lookupSeq = 0;
 
+function setWordHighlight(range) {
+  try {
+    const win = getHostWindow();
+    if (!win.CSS?.highlights || typeof win.Highlight !== 'function') return;
+    if (range) {
+      win.CSS.highlights.set('tl-active-word', new win.Highlight(range));
+    } else {
+      win.CSS.highlights.delete('tl-active-word');
+    }
+  } catch {
+    // 浏览器不支持 CSS Custom Highlight API 时静默忽略
+  }
+}
+
 export function closeWordPopover() {
   appState.popover.visible = false;
   appState.popover.showBookPicker = false;
-  if (activeWordEl) {
-    activeWordEl.classList.remove('tl-word-active');
-    activeWordEl = null;
-  }
+  activeWordTarget = null;
+  setWordHighlight(null);
 }
 
 /**
@@ -34,7 +52,7 @@ export function closeWordPopover() {
  * 测量单词及其所在句子的纵向保护带，自动决定弹窗停靠在「上方」还是「下方」，
  * 并动态约束 maxHeight，绝不遮挡所点单词和所在句，且移动端绝不左右溢出！
  */
-function computeSmartPopoverStyle(wordEl) {
+function computeSmartPopoverStyle(target) {
   const win = getHostWindow();
   const doc = getHostDocument();
   const vw = win.visualViewport?.width || win.innerWidth;
@@ -42,7 +60,19 @@ function computeSmartPopoverStyle(wordEl) {
   const margin = 10;
   const sentenceBuffer = 26; // 为单词上下留出约 1-1.5 行保护带，确保所在句不被遮挡
 
-  let rect = wordEl.getBoundingClientRect();
+  const readRect = () => {
+    try {
+      if (target.range) {
+        const r = target.range.getBoundingClientRect();
+        if (r && (r.width > 0 || r.height > 0)) return r;
+      }
+    } catch {
+      // ignore detached range
+    }
+    return target.rect;
+  };
+
+  let rect = readRect();
 
   // 如果单词位于屏幕正中且上下空间都偏紧，轻微平滑滚动 #chat 把单词移到舒适区
   const rawAbove = rect.top - sentenceBuffer - margin;
@@ -53,7 +83,7 @@ function computeSmartPopoverStyle(wordEl) {
       const targetY = Math.round(vh * 0.28);
       const delta = rect.top - targetY;
       chatEl.scrollTop += delta;
-      rect = wordEl.getBoundingClientRect();
+      rect = readRect();
     }
   }
 
@@ -94,34 +124,46 @@ function computeSmartPopoverStyle(wordEl) {
   return { placement, style };
 }
 
-export async function openWordPopoverForElement(wordEl, sourceId = null) {
-  const word = wordEl.dataset.tlWord || wordEl.textContent || '';
-  const lang = wordEl.dataset.tlLang || getConfig().targetLang || 'en';
-  if (!word.trim()) return;
+export async function openWordPopoverForTarget(target, sourceId = null) {
+  if (!target || !target.lookup?.trim()) return;
+  const word = target.lookup;
+  const lang = target.lang || getConfig().targetLang || 'en';
+  const contextSentence = target.contextSentence || '';
 
-  if (activeWordEl && activeWordEl !== wordEl) {
-    activeWordEl.classList.remove('tl-word-active');
-  }
-  activeWordEl = wordEl;
-  activeWordEl.classList.add('tl-word-active');
+  activeWordTarget = target;
+  setWordHighlight(target.range || null);
 
-  const contextSentence = extractSentenceAroundWord(wordEl);
-  const { placement, style } = computeSmartPopoverStyle(wordEl);
+  const { placement, style } = computeSmartPopoverStyle(target);
 
   const seq = ++lookupSeq;
   const pop = appState.popover;
+
+  // 同步极速通道：本地离线词库或缓存命中时，0ms 一次渲染直出，零转圈闪烁
+  const syncEntry = lookupWordSync(word, { lang, sourceId });
+
   pop.visible = true;
-  pop.loading = true;
   pop.word = word;
   pop.lang = lang;
   pop.contextSentence = contextSentence;
-  pop.entry = null;
-  pop.activeSourceId = sourceId || '';
   pop.sentenceTranslation = '';
   pop.sentenceLoading = false;
   pop.showBookPicker = false;
   pop.placement = placement;
   pop.style = style;
+
+  if (syncEntry) {
+    pop.entry = syncEntry;
+    pop.loading = false;
+    pop.activeSourceId = sourceId || syncEntry.sourceId || '';
+    if (!sourceId && getConfig().autoSpeakWord) {
+      speakWord(word, { lang, audioUrl: syncEntry.audioUrl || '' }).catch(() => {});
+    }
+    return;
+  }
+
+  pop.loading = true;
+  pop.entry = null;
+  pop.activeSourceId = sourceId || '';
 
   if (!sourceId && getConfig().autoSpeakWord) {
     speakWord(word, { lang }).catch(() => {});
@@ -159,13 +201,15 @@ export function initPopoverListeners() {
   clickHandler = (e) => {
     if (e.target?.closest?.('.tl-popover, .tl-sel-bar, .tl-modal-backdrop')) return;
 
-    const wordEl = e.target?.closest?.('span.tl-word');
-    if (wordEl && getConfig().enabled) {
-      // 防误触：上下滚动、左右翻页、长按选词一律不触发点按查词
-      if (!isCleanTap(e)) return;
-      e.stopPropagation();
-      openWordPopoverForElement(wordEl);
-      return;
+    if (getConfig().enabled && e.target?.closest?.('#chat .mes .mes_text')) {
+      if (isCleanTap(e)) {
+        const hit = extractWordAtPoint(e.clientX, e.clientY);
+        if (hit) {
+          e.stopPropagation();
+          openWordPopoverForTarget(hit);
+          return;
+        }
+      }
     }
 
     if (appState.popover.visible) {
@@ -175,11 +219,11 @@ export function initPopoverListeners() {
 
   pointerDownPrefetchHandler = (e) => {
     if (!getConfig().enabled) return;
-    const wordEl = e.target?.closest?.('span.tl-word');
-    if (!wordEl) return;
-    const w = wordEl.dataset.tlWord || wordEl.textContent || '';
-    const lang = wordEl.dataset.tlLang || getConfig().targetLang || 'en';
-    if (w.trim()) prefetchWord(w, lang);
+    if (!e.target?.closest?.('#chat .mes .mes_text')) return;
+    const hit = extractWordAtPoint(e.clientX, e.clientY);
+    if (hit?.lookup) {
+      prefetchWord(hit.lookup, hit.lang);
+    }
   };
 
   keydownHandler = (e) => {
@@ -266,8 +310,8 @@ export const WordPopover = defineComponent({
     }
 
     function onSwitchSource(sourceId) {
-      if (activeWordEl) {
-        openWordPopoverForElement(activeWordEl, sourceId);
+      if (activeWordTarget) {
+        openWordPopoverForTarget(activeWordTarget, sourceId);
       }
     }
 
