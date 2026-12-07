@@ -1,6 +1,6 @@
-import { getHostWindow } from './core/host.js';
+import { idbReadWithLegacyMigration, idbSet } from './core/idbStorage.js';
 
-export const VERSION = '2.5.0';
+export const VERSION = '2.6.0';
 export const STORAGE_KEY = 'tavern_language_config_v1';
 
 // 系统级始终跳过的非正文标签（防止破坏脚本、样式与插件自身节点）
@@ -97,48 +97,65 @@ function deepMerge(target, source) {
 let currentConfig = deepMerge(DEFAULT_CONFIG, {});
 const listeners = new Set();
 
+function applyParsedConfig(parsed) {
+  if (!parsed || typeof parsed !== 'object') {
+    currentConfig = deepMerge(DEFAULT_CONFIG, {});
+    currentConfig._migratedGoogleDict = true;
+    currentConfig._migratedOfflineEn = true;
+    return false;
+  }
+  currentConfig = deepMerge(DEFAULT_CONFIG, parsed);
+  let migrated = false;
+  if (!parsed._migratedGoogleDict) {
+    for (const code of ['en', 'ja', 'fr']) {
+      const chain = currentConfig.dictionaryChains?.[code];
+      if (Array.isArray(chain) && !chain.includes('google-dict')) {
+        currentConfig.dictionaryChains[code] = ['google-dict', ...chain];
+      }
+    }
+    currentConfig._migratedGoogleDict = true;
+    migrated = true;
+  }
+  if (!parsed._migratedOfflineEn) {
+    const enChain = currentConfig.dictionaryChains?.en;
+    if (Array.isArray(enChain) && !enChain.includes('offline-en')) {
+      currentConfig.dictionaryChains.en = ['offline-en', ...enChain];
+    }
+    currentConfig._migratedOfflineEn = true;
+    migrated = true;
+  }
+  return migrated;
+}
+
+function notifyConfigListeners() {
+  listeners.forEach((fn) => {
+    try {
+      fn(currentConfig);
+    } catch (e) {
+      console.error('[TavernLanguage] 配置监听回调异常:', e);
+    }
+  });
+}
+
 export function loadConfig() {
+  currentConfig = deepMerge(DEFAULT_CONFIG, {});
+  currentConfig._migratedGoogleDict = true;
+  currentConfig._migratedOfflineEn = true;
+  return currentConfig;
+}
+
+export async function hydrateConfigFromIdb() {
   try {
-    const raw = getHostWindow().localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      currentConfig = deepMerge(DEFAULT_CONFIG, parsed);
-      let migrated = false;
-      // 平滑升级：为旧版配置自动将「极速词典」置顶
-      if (!parsed._migratedGoogleDict) {
-        for (const code of ['en', 'ja', 'fr']) {
-          const chain = currentConfig.dictionaryChains?.[code];
-          if (Array.isArray(chain) && !chain.includes('google-dict')) {
-            currentConfig.dictionaryChains[code] = ['google-dict', ...chain];
-          }
-        }
-        currentConfig._migratedGoogleDict = true;
-        migrated = true;
-      }
-      // 平滑升级：为英语自动将「本地词典」置顶，实现 0ms 离线瞬开
-      if (!parsed._migratedOfflineEn) {
-        const enChain = currentConfig.dictionaryChains?.en;
-        if (Array.isArray(enChain) && !enChain.includes('offline-en')) {
-          currentConfig.dictionaryChains.en = ['offline-en', ...enChain];
-        }
-        currentConfig._migratedOfflineEn = true;
-        migrated = true;
-      }
+    const parsed = await idbReadWithLegacyMigration(STORAGE_KEY, true);
+    if (parsed && typeof parsed === 'object') {
+      const migrated = applyParsedConfig(parsed);
       if (migrated) {
-        try {
-          getHostWindow().localStorage.setItem(STORAGE_KEY, JSON.stringify(currentConfig));
-        } catch {
-          // ignore
-        }
+        idbSet(STORAGE_KEY, currentConfig).catch(() => {});
       }
-    } else {
-      currentConfig = deepMerge(DEFAULT_CONFIG, {});
-      currentConfig._migratedGoogleDict = true;
-      currentConfig._migratedOfflineEn = true;
+      notifyConfigListeners();
     }
   } catch (err) {
-    console.warn('[TavernLanguage] 读取配置失败，使用默认配置:', err);
-    currentConfig = deepMerge(DEFAULT_CONFIG, {});
+    console.warn('[TavernLanguage] 从 IndexedDB 读取配置失败:', err);
   }
   return currentConfig;
 }
@@ -149,18 +166,10 @@ export function getConfig() {
 
 export function updateConfig(patch) {
   currentConfig = deepMerge(currentConfig, patch);
-  try {
-    getHostWindow().localStorage.setItem(STORAGE_KEY, JSON.stringify(currentConfig));
-  } catch (err) {
-    console.warn('[TavernLanguage] 保存配置失败:', err);
-  }
-  listeners.forEach((fn) => {
-    try {
-      fn(currentConfig);
-    } catch (e) {
-      console.error('[TavernLanguage] 配置监听回调异常:', e);
-    }
+  idbSet(STORAGE_KEY, currentConfig).catch((err) => {
+    console.warn('[TavernLanguage] 保存配置到 IndexedDB 失败:', err);
   });
+  notifyConfigListeners();
   return currentConfig;
 }
 

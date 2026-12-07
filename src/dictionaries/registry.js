@@ -2,6 +2,7 @@ import { getConfig } from '../config.js';
 import { getLanguage } from '../languages/registry.js';
 import { translateText } from '../translators/registry.js';
 import { getHostWindow } from '../core/host.js';
+import { idbReadWithLegacyMigration, idbSet, idbRemove } from '../core/idbStorage.js';
 
 const dictMap = new Map();
 const dictCache = new Map();
@@ -51,30 +52,23 @@ export function normalizePos(rawPos) {
 function ensureCacheLoaded() {
   if (cacheLoaded) return;
   cacheLoaded = true;
-  try {
-    const raw = getHostWindow().localStorage.getItem(DICT_CACHE_STORAGE_KEY);
-    if (!raw) return;
-    const entries = JSON.parse(raw);
-    if (Array.isArray(entries)) {
-      for (const [k, v] of entries) {
-        if (k && v) dictCache.set(k, v);
+  idbReadWithLegacyMigration(DICT_CACHE_STORAGE_KEY, true)
+    .then((entries) => {
+      if (Array.isArray(entries)) {
+        for (const [k, v] of entries) {
+          if (k && v && !dictCache.has(k)) dictCache.set(k, v);
+        }
       }
-    }
-  } catch {
-    // ignore
-  }
+    })
+    .catch(() => {});
 }
 
 function schedulePersistCache() {
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    try {
-      const arr = [...dictCache.entries()].slice(-MAX_CACHE);
-      getHostWindow().localStorage.setItem(DICT_CACHE_STORAGE_KEY, JSON.stringify(arr));
-    } catch {
-      // ignore quota error
-    }
+    const arr = [...dictCache.entries()].slice(-MAX_CACHE);
+    idbSet(DICT_CACHE_STORAGE_KEY, arr).catch(() => {});
   }, 600);
 }
 
@@ -126,6 +120,7 @@ export function getDictionary(id) {
 export function clearDictionaryCache() {
   dictCache.clear();
   inFlightMap.clear();
+  idbRemove(DICT_CACHE_STORAGE_KEY).catch(() => {});
   try {
     getHostWindow().localStorage.removeItem(DICT_CACHE_STORAGE_KEY);
   } catch {

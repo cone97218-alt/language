@@ -1,5 +1,6 @@
 import { getConfig } from '../config.js';
 import { getHostWindow } from '../core/host.js';
+import { idbReadWithLegacyMigration, idbSet, idbRemove } from '../core/idbStorage.js';
 
 const translatorMap = new Map();
 const translationCache = new Map();
@@ -11,30 +12,23 @@ let persistTimer = null;
 function ensureCacheLoaded() {
   if (cacheLoaded) return;
   cacheLoaded = true;
-  try {
-    const raw = getHostWindow().localStorage.getItem(TRANS_CACHE_STORAGE_KEY);
-    if (!raw) return;
-    const arr = JSON.parse(raw);
-    if (Array.isArray(arr)) {
-      for (const [k, v] of arr) {
-        if (k && v) translationCache.set(k, v);
+  idbReadWithLegacyMigration(TRANS_CACHE_STORAGE_KEY, true)
+    .then((arr) => {
+      if (Array.isArray(arr)) {
+        for (const [k, v] of arr) {
+          if (k && v && !translationCache.has(k)) translationCache.set(k, v);
+        }
       }
-    }
-  } catch {
-    // ignore
-  }
+    })
+    .catch(() => {});
 }
 
 function schedulePersist() {
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    try {
-      const arr = [...translationCache.entries()].slice(-MAX_CACHE);
-      getHostWindow().localStorage.setItem(TRANS_CACHE_STORAGE_KEY, JSON.stringify(arr));
-    } catch {
-      // ignore
-    }
+    const arr = [...translationCache.entries()].slice(-MAX_CACHE);
+    idbSet(TRANS_CACHE_STORAGE_KEY, arr).catch(() => {});
   }, 800);
 }
 
@@ -67,6 +61,7 @@ export function getTranslator(id) {
 
 export function clearTranslationCache() {
   translationCache.clear();
+  idbRemove(TRANS_CACHE_STORAGE_KEY).catch(() => {});
   try {
     getHostWindow().localStorage.removeItem(TRANS_CACHE_STORAGE_KEY);
   } catch {

@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
-import { getConfig, loadConfig } from '../../config.js';
-import { loadVocab, getVocabState } from '../../core/vocabStore.js';
+import { getConfig, loadConfig, hydrateConfigFromIdb } from '../../config.js';
+import { loadVocab, getVocabState, hydrateVocabFromIdb } from '../../core/vocabStore.js';
 
 export const appState = reactive({
   config: getConfig(),
@@ -53,6 +53,13 @@ export function initAppState() {
   loadVocab();
   syncConfigToState();
   syncVocabToState();
+  // 异步从 IndexedDB 恢复配置与生词本（自动迁移并清理旧版 localStorage）
+  hydrateConfigFromIdb()
+    .then(() => syncConfigToState())
+    .catch(() => {});
+  hydrateVocabFromIdb()
+    .then(() => syncVocabToState())
+    .catch(() => {});
 }
 
 export function openModal(tab = 'general') {

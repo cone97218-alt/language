@@ -1,4 +1,4 @@
-import { getHostWindow } from './host.js';
+import { idbReadWithLegacyMigration, idbSet } from './idbStorage.js';
 
 const VOCAB_STORAGE_KEY = 'tavern_language_vocab_v1';
 
@@ -17,12 +17,7 @@ function createDefaultData() {
 let vocabState = createDefaultData();
 const listeners = new Set();
 
-function emit() {
-  try {
-    getHostWindow().localStorage.setItem(VOCAB_STORAGE_KEY, JSON.stringify(vocabState));
-  } catch (err) {
-    console.warn('[TavernLanguage] 保存生词本失败:', err);
-  }
+function notifyListeners() {
   listeners.forEach((fn) => {
     try {
       fn(vocabState);
@@ -32,26 +27,34 @@ function emit() {
   });
 }
 
+function emit() {
+  idbSet(VOCAB_STORAGE_KEY, JSON.parse(JSON.stringify(vocabState))).catch((err) => {
+    console.warn('[TavernLanguage] 保存生词本到 IndexedDB 失败:', err);
+  });
+  notifyListeners();
+}
+
 export function loadVocab() {
+  return vocabState;
+}
+
+export async function hydrateVocabFromIdb() {
   try {
-    const raw = getHostWindow().localStorage.getItem(VOCAB_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.books) && Array.isArray(parsed.items)) {
-        if (parsed.books.length === 0) {
-          parsed.books.push({ id: DEFAULT_BOOK_ID, name: '默认生词本', createdAt: Date.now() });
-        }
-        if (!parsed.books.some((b) => b.id === parsed.activeBookId)) {
-          parsed.activeBookId = parsed.books[0].id;
-        }
-        vocabState = parsed;
-        return vocabState;
+    const parsed = await idbReadWithLegacyMigration(VOCAB_STORAGE_KEY, true);
+    if (parsed && Array.isArray(parsed.books) && Array.isArray(parsed.items)) {
+      if (parsed.books.length === 0) {
+        parsed.books.push({ id: DEFAULT_BOOK_ID, name: '默认生词本', createdAt: Date.now() });
       }
+      if (!parsed.books.some((b) => b.id === parsed.activeBookId)) {
+        parsed.activeBookId = parsed.books[0].id;
+      }
+      vocabState = parsed;
+      notifyListeners();
+      return vocabState;
     }
   } catch {
     // ignore
   }
-  vocabState = createDefaultData();
   return vocabState;
 }
 
