@@ -84,12 +84,12 @@ export async function requestStApiCompletion(messages, config, { temperature = 0
       temperature,
       max_tokens: maxTokens,
       stream: false,
-      tool_choice: 'none',
     }),
   });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
-    throw new Error(`ST-API 请求失败 (${resp.status})：${errText.slice(0, 200)}`);
+    const keyHint = resp.status === 401 && !ch.key ? '（该 ST-API 渠道缺少明文密钥，请在 ST-API 中补填）' : '';
+    throw new Error(`ST-API 请求失败 (${resp.status})${keyHint}：${errText.slice(0, 200)}`);
   }
   const data = await resp.json().catch(() => null);
   if (data?.error) throw new Error(data.error.message || 'ST-API 返回错误');
@@ -97,7 +97,9 @@ export async function requestStApiCompletion(messages, config, { temperature = 0
   const content =
     (typeof msg?.content === 'string' ? msg.content : '') ||
     (typeof data?.choices?.[0]?.text === 'string' ? data.choices[0].text : '') ||
-    (typeof data?.content === 'string' ? data.content : '');
+    (typeof data?.content === 'string' ? data.content : '') ||
+    (typeof msg?.reasoning === 'string' ? msg.reasoning : '') ||
+    (typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : '');
   const trimmed = content.trim();
   if (!trimmed) throw new Error('ST-API 未返回内容');
   return trimmed;
