@@ -58,13 +58,12 @@ export const DEFAULT_CONFIG = {
   autoTranslateDict: true,
   // 点词时是否自动发音
   autoSpeakWord: false,
-  // 翻译引擎：'google' | 'mymemory' | 'custom-ai' | 'tavern-ai'
+  // 翻译引擎：'google' | 'mymemory' | 'st-api'
   translator: 'google',
-  // 自定义 OpenAI 兼容 API（用于高质量语境翻译 & AI 语境词典）
-  customAi: {
-    baseUrl: 'https://api.openai.com/v1',
-    apiKey: '',
-    model: 'gpt-4o-mini',
+  // ST-API 渠道（只读 extensionSettings['apiVault']，用于高质量语境翻译 & AI 语境词典）
+  stApi: {
+    profileId: '',
+    model: '',
   },
   // 发音设置
   tts: {
@@ -122,6 +121,10 @@ function applyParsedConfig(parsed) {
       currentConfig.dictionaryChains.en = ['offline-en', ...enChain];
     }
     currentConfig._migratedOfflineEn = true;
+    migrated = true;
+  }
+  if (currentConfig.translator === 'custom-ai' || currentConfig.translator === 'tavern-ai') {
+    currentConfig.translator = 'st-api';
     migrated = true;
   }
   return migrated;

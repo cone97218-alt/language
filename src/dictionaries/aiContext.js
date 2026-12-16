@@ -1,49 +1,25 @@
 import { registerDictionary, normalizePos } from './registry.js';
-import { getTavernHelper } from '../core/host.js';
+import { requestStApiCompletion } from '../core/stApi.js';
 
 async function requestAiDict(prompt, config) {
-  const ai = config?.customAi || {};
-  if (ai.apiKey && ai.baseUrl && ai.model) {
-    const endpoint = `${ai.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${ai.apiKey}`,
+  return await requestStApiCompletion(
+    [
+      {
+        role: 'system',
+        content:
+          'You are a concise multilingual dictionary. Respond ONLY in valid JSON: {"phonetic":"","reading":"","pos":"noun|verb|adjective|adverb|expression|other","briefCn":"","definitions":[{"cn":"","text":"","example":""}]}',
       },
-      body: JSON.stringify({
-        model: ai.model,
-        temperature: 0.2,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are a concise multilingual dictionary. Respond ONLY in valid JSON: {"phonetic":"","reading":"","pos":"noun|verb|adjective|adverb|expression|other","briefCn":"","definitions":[{"cn":"","text":"","example":""}]}',
-          },
-          { role: 'user', content: prompt },
-        ],
-      }),
-    });
-    if (!res.ok) throw new Error(`AI 词典 HTTP ${res.status}`);
-    const data = await res.json();
-    return data?.choices?.[0]?.message?.content || '';
-  }
-
-  const helper = getTavernHelper();
-  if (helper && typeof helper.generateRaw === 'function') {
-    return await helper.generateRaw({
-      user_input: `${prompt}\n\n请仅输出合法 JSON（不要 markdown 代码块）：{"phonetic":"","reading":"","pos":"noun","briefCn":"","definitions":[{"cn":"","text":"","example":""}]}`,
-      should_stream: false,
-    });
-  }
-
-  throw new Error('未配置自定义 AI 且酒馆当前不支持 generateRaw');
+      { role: 'user', content: prompt },
+    ],
+    config,
+    { temperature: 0.2, maxTokens: 1024 }
+  );
 }
 
 export const aiContextDictionary = registerDictionary({
   id: 'ai-context',
   name: 'AI 精讲',
-  description: '结合当前句子解析词性与语境含义',
+  description: '使用 ST-API 结合当前句子解析词性与语境含义',
   languages: ['*'],
   async lookup(word, { langDef, context, config }) {
     const prompt = [

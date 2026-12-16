@@ -16,6 +16,7 @@ import {
   onOfflineDictStatusChange,
 } from '../../dictionaries/offlineEn.js';
 import { listTranslators, clearTranslationCache } from '../../translators/registry.js';
+import { listStApiProfiles } from '../../core/stApi.js';
 
 const QUICK_EXCLUDE_CHIPS = [
   'details',
@@ -67,15 +68,30 @@ export const SettingsModal = defineComponent({
       autoTranslateDict: true,
       autoSpeakWord: false,
       translator: 'google',
-      customAi: { baseUrl: '', apiKey: '', model: '' },
+      stApi: { profileId: '', model: '' },
       tts: { engine: 'auto', rate: 1, enAccent: 'us' },
       ui: { showWordUnderline: true, autoShowMesButtons: true, autoTranslateNewMessage: false },
       excludeText: '',
     });
 
+    const stApiProfiles = reactive({ list: [] });
+    function refreshStApiProfiles() {
+      stApiProfiles.list = listStApiProfiles();
+      if (stApiProfiles.list.length && !stApiProfiles.list.some((p) => p.id === draft.stApi.profileId)) {
+        draft.stApi.profileId = stApiProfiles.list[0].id;
+      }
+    }
+    const selectedStApiProfile = computed(() =>
+      stApiProfiles.list.find((p) => p.id === draft.stApi.profileId) || stApiProfiles.list[0] || null
+    );
+
     function loadDraftFromConfig() {
       const cfg = JSON.parse(JSON.stringify(getConfig()));
       Object.assign(draft, cfg);
+      if (!draft.stApi || typeof draft.stApi !== 'object') {
+        draft.stApi = { profileId: '', model: '' };
+      }
+      refreshStApiProfiles();
       draft.promptInjection.promptText = getEffectivePromptText(cfg);
       draft.excludeText = parseExcludeList(cfg.excludeSelectors).join(', ');
     }
@@ -193,6 +209,9 @@ export const SettingsModal = defineComponent({
       draft,
       languages,
       translators,
+      stApiProfiles,
+      selectedStApiProfile,
+      refreshStApiProfiles,
       currentLangDef,
       currentLevels,
       orderedDictionaries,
@@ -362,10 +381,28 @@ export const SettingsModal = defineComponent({
             </div>
 
             <div class="tl-field">
-              <label class="tl-label">自定义 AI 接口</label>
-              <input type="text" class="tl-input" style="margin-bottom:6px;" v-model="draft.customAi.baseUrl" placeholder="Base URL" />
-              <input type="password" class="tl-input" style="margin-bottom:6px;" v-model="draft.customAi.apiKey" placeholder="API Key" />
-              <input type="text" class="tl-input" v-model="draft.customAi.model" placeholder="模型名称" />
+              <div class="tl-label-row">
+                <label class="tl-label" style="margin:0;">ST-API 渠道（AI 翻译 / 精讲）</label>
+                <button type="button" class="tl-icon-btn" @click="refreshStApiProfiles" title="刷新 ST-API 渠道">
+                  <i class="fa-solid fa-rotate"></i>
+                </button>
+              </div>
+              <select class="tl-select" style="margin-bottom:6px;" v-model="draft.stApi.profileId">
+                <option v-if="!stApiProfiles.list.length" value="">未检测到 ST-API 渠道（请先在 ST-API 添加）</option>
+                <option v-for="p in stApiProfiles.list" :key="p.id" :value="p.id">
+                  {{ p.name }}{{ p.model ? ' · ' + p.model : '' }}
+                </option>
+              </select>
+              <input
+                type="text"
+                class="tl-input"
+                v-model="draft.stApi.model"
+                list="tl-stapi-models"
+                :placeholder="selectedStApiProfile?.model ? '留空默认：' + selectedStApiProfile.model : '模型名称（留空跟随渠道默认）'"
+              />
+              <datalist id="tl-stapi-models">
+                <option v-for="m in (selectedStApiProfile?.models || [])" :key="m" :value="m"></option>
+              </datalist>
             </div>
 
             <div class="tl-field">
