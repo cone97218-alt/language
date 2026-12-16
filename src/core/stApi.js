@@ -42,10 +42,13 @@ export function listStApiProfiles() {
 export function resolveStApiChannel(config) {
   const profiles = listStApiProfiles();
   if (!profiles.length) return null;
+  const route = getSillyTavernContext()?.extensionSettings?.apiVault?.extensionRoutes?.language;
+  const routePid = typeof route?.profileId === 'string' ? route.profileId.trim() : '';
+  const routeModel = typeof route?.model === 'string' ? route.model.trim() : '';
   const stApiCfg = config?.stApi || {};
-  const id = String(stApiCfg.profileId || '').trim();
+  const id = routePid || String(stApiCfg.profileId || '').trim();
   const profile = (id ? profiles.find((p) => p.id === id) : null) || profiles[0];
-  const model = String(stApiCfg.model || '').trim() || profile.model || profile.models[0] || '';
+  const model = routeModel || String(stApiCfg.model || '').trim() || profile.model || profile.models[0] || '';
   return {
     id: profile.id,
     name: profile.name,
