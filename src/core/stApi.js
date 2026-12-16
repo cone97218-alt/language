@@ -102,3 +102,64 @@ export async function requestStApiCompletion(messages, config, { temperature = 0
   if (!trimmed) throw new Error('ST-API 未返回内容');
   return trimmed;
 }
+
+export function pushLanguageRouteToStApi(stApiCfg) {
+  const ctx = getSillyTavernContext();
+  const vault = ctx?.extensionSettings?.apiVault;
+  if (!vault || typeof vault !== 'object') return;
+  if (!vault.extensionRoutes || typeof vault.extensionRoutes !== 'object') vault.extensionRoutes = {};
+  const nextPid = String(stApiCfg?.profileId || '').trim();
+  const nextModel = String(stApiCfg?.model || '').trim();
+  const prev = vault.extensionRoutes.language;
+  if (prev?.profileId === nextPid && prev?.model === nextModel) return;
+  vault.extensionRoutes.language = { profileId: nextPid, model: nextModel };
+  ctx?.saveSettingsDebounced?.();
+  try {
+    getHostWindow().dispatchEvent(new CustomEvent('stapi:route-updated-from-ext', {
+      detail: { extId: 'language', profileId: nextPid, model: nextModel },
+    }));
+  } catch { /* ignore */ }
+}
+
+export function registerLanguageStApiConsumer({ getConfig, updateConfig, syncConfigToState }) {
+  const host = getHostWindow();
+  const ctx = getSillyTavernContext();
+  const route = ctx?.extensionSettings?.apiVault?.extensionRoutes?.language;
+  if (route && typeof route === 'object') {
+    const rPid = typeof route.profileId === 'string' ? route.profileId.trim() : '';
+    const rModel = typeof route.model === 'string' ? route.model.trim() : '';
+    if (rPid || rModel) {
+      updateConfig({ stApi: { profileId: rPid, model: rModel } });
+      syncConfigToState?.();
+    }
+  }
+  const reg = (host.__STAPI_CONSUMERS__ ||= {});
+  const entry = {
+    id: 'language',
+    name: '外语学习',
+    desc: '语境翻译 · AI 精讲词典',
+    icon: 'fa-language',
+    order: 50,
+    getRoute: () => {
+      const cfg = getConfig()?.stApi || {};
+      return {
+        profileId: String(cfg.profileId || '').trim(),
+        model: String(cfg.model || '').trim(),
+      };
+    },
+    onRouteChange: (next) => {
+      const profileId = typeof next?.profileId === 'string' ? next.profileId.trim() : '';
+      const model = typeof next?.model === 'string' ? next.model.trim() : '';
+      updateConfig({ stApi: { profileId, model } });
+      syncConfigToState?.();
+    },
+  };
+  reg.language = entry;
+  try { host.dispatchEvent(new CustomEvent('stapi:consumers-changed')); } catch { /* ignore */ }
+  return () => {
+    if (host.__STAPI_CONSUMERS__?.language === entry) {
+      delete host.__STAPI_CONSUMERS__.language;
+      try { host.dispatchEvent(new CustomEvent('stapi:consumers-changed')); } catch { /* ignore */ }
+    }
+  };
+}

@@ -1,5 +1,6 @@
 // 酒馆助手沉浸式外语学习插件主入口 (Vue 3 架构)
 import { getHostWindow, getHostDocument, notify } from './core/host.js';
+import { registerLanguageStApiConsumer } from './core/stApi.js';
 import { onConfigChange, getConfig, updateConfig, VERSION } from './config.js';
 import { syncPromptInjection, clearInjectedPrompt } from './core/promptInjector.js';
 import { startObserving, stopObserving, processAllMessages, clearAllProcessedMessages } from './core/observer.js';
@@ -35,8 +36,13 @@ import './translators/customAi.js';
 
 const INSTANCE_KEY = '__TAVERN_LANG_INSTANCE__';
 let unsubscribeConfig = null;
+let unregisterStApi = null;
 
 export function destroy() {
+  if (unregisterStApi) {
+    unregisterStApi();
+    unregisterStApi = null;
+  }
   if (unsubscribeConfig) {
     unsubscribeConfig();
     unsubscribeConfig = null;
@@ -136,6 +142,7 @@ export function init(options = {}) {
   };
 
   host[INSTANCE_KEY] = api;
+  unregisterStApi = registerLanguageStApiConsumer({ getConfig, updateConfig, syncConfigToState });
 
   if (!options.silent) {
     const langName = getLanguage(getConfig().targetLang)?.name || getConfig().targetLang;

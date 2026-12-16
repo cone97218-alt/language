@@ -16,7 +16,7 @@ import {
   onOfflineDictStatusChange,
 } from '../../dictionaries/offlineEn.js';
 import { listTranslators, clearTranslationCache } from '../../translators/registry.js';
-import { listStApiProfiles } from '../../core/stApi.js';
+import { listStApiProfiles, pushLanguageRouteToStApi } from '../../core/stApi.js';
 
 const QUICK_EXCLUDE_CHIPS = [
   'details',
@@ -197,6 +197,7 @@ export const SettingsModal = defineComponent({
       patch.tts.rate = Number(draft.tts.rate) || 1.0;
       delete patch.excludeText;
       updateConfig(patch);
+      pushLanguageRouteToStApi(patch.stApi);
       syncConfigToState();
       closeModal();
       notify('设置已保存', 'success');
